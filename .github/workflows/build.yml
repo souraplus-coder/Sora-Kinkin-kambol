@@ -23,6 +23,8 @@ jobs:
         run: |
           mkdir -p app/src/main/java/com/sora/lyrics
           cp MainActivity.kt app/src/main/java/com/sora/lyrics/
+          mkdir -p app/src/main/assets
+          cp songs.txt app/src/main/assets/
 
           cat > settings.gradle.kts <<'EOF'
           pluginManagement {
