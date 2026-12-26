@@ -22,18 +22,12 @@ data class Song(val title: String, val lyrics: String)
 // Apne gaane yahan likho. Naya gaana = ek naya Song(...) block.
 val songs = listOf(
     Song(
-        "Gaana 1 ka naam",
+        "Euang aman tidne daku",
         """
-Pehli line yahan
-Dusri line yahan
-
-Agla antara yahan
-        """.trimIndent()
-    ),
-    Song(
-        "Gaana 2 ka naam",
-        """
-Is gaane ke lyrics yahan
+Euang aman tidne daku
+Kuddub suyum tunglen aman
+Uggarlenji ria jisu
+Arjod mangbalen dakuna.Amen.
         """.trimIndent()
     ),
 )
