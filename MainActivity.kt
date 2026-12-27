@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,17 +24,12 @@ import androidx.compose.ui.unit.sp
 val songNo = Regex("\\d+")
 val pageMark = Regex("\\(\\s*(\\d+)\\s*\\)")
 val verse = Regex("(\\d+\\.)\\s*(.*)")
-val highlight = Color(0xFFFFF176)
 
 data class Page(val no: String, val lines: List<String>) {
     val songs = lines.filter { songNo.matches(it) }
-
-    // Har gaane ka number aur uski pehli line
-    val titles = lines.indices.filter { songNo.matches(lines[it]) }.map { i ->
-        val first = lines.drop(i + 1).firstOrNull { it.isNotEmpty() }.orEmpty()
-        lines[i] to (verse.matchEntire(first)?.groupValues?.get(2) ?: first)
-    }
 }
+
+data class Item(val label: String, val titles: List<String>, val page: Int, val song: String)
 
 // "(1)" = naya page, akela number = gaane ka number
 fun parsePages(text: String): List<Page> {
@@ -48,6 +41,24 @@ fun parsePages(text: String): List<Page> {
         else pages.lastOrNull()?.second?.add(line)
     }
     return pages.map { Page(it.first, it.second) }
+}
+
+// Har gaane ki poori lines, chahe woh agle page tak jaye
+fun splitSongs(pages: List<Page>): Map<String, List<String>> {
+    val songs = linkedMapOf<String, MutableList<String>>()
+    var current: MutableList<String>? = null
+    pages.forEach { page ->
+        page.lines.forEach { line ->
+            if (songNo.matches(line)) current = songs.getOrPut(line) { mutableListOf<String>() }
+            else current?.add(line)
+        }
+    }
+    return songs
+}
+
+fun firstLine(lines: List<String>?): String {
+    val line = lines?.firstOrNull { it.isNotEmpty() }.orEmpty()
+    return verse.matchEntire(line)?.groupValues?.get(2) ?: line
 }
 
 class MainActivity : ComponentActivity() {
@@ -68,6 +79,7 @@ fun LyricsBook() {
     val pages = remember {
         parsePages(context.assets.open("songs.txt").bufferedReader().use { it.readText() })
     }
+    val songs = remember { splitSongs(pages) }
     val prefs = remember { context.getSharedPreferences("app", Context.MODE_PRIVATE) }
     var favs by remember {
         mutableStateOf(prefs.getStringSet("favSongs", emptySet()).orEmpty().toSet())
@@ -75,54 +87,85 @@ fun LyricsBook() {
     var query by rememberSaveable { mutableStateOf("") }
     var onlyFavs by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(-1) }
+    var favSong by rememberSaveable { mutableStateOf("") }
     var textSize by rememberSaveable { mutableStateOf(18) }
 
-    BackHandler(enabled = selected != -1) { selected = -1 }
+    val isFav = favSong.isNotEmpty()
+    val isOpen = isFav || selected != -1
+    val favList = songs.keys.filter { it in favs }
+    val number = favSong.toIntOrNull() ?: 0
+    val prevFav = favList.lastOrNull { (it.toIntOrNull() ?: 0) < number }
+    val nextFav = favList.firstOrNull { (it.toIntOrNull() ?: 0) > number }
+
+    BackHandler(enabled = isOpen) {
+        selected = -1
+        favSong = ""
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(if (selected == -1) "Sora Kinkin Kambol" else "(${pages[selected].no})")
+                    Text(
+                        if (isFav) "★ Favourite"
+                        else if (selected != -1) "(${pages[selected].no})"
+                        else "Sora Kinkin Kambol"
+                    )
                 },
                 navigationIcon = {
-                    if (selected != -1) {
-                        TextButton(onClick = { selected = -1 }) { Text("←", fontSize = 24.sp) }
+                    if (isOpen) {
+                        TextButton(onClick = {
+                            selected = -1
+                            favSong = ""
+                        }) { Text("←", fontSize = 24.sp) }
                     }
                 }
             )
         },
         bottomBar = {
-            if (selected != -1) {
+            if (isOpen) {
                 BottomAppBar {
-                    TextButton(onClick = { selected-- }, enabled = selected > 0) {
-                        Text("◀ Previous")
-                    }
+                    TextButton(
+                        onClick = { if (isFav) favSong = prevFav ?: favSong else selected-- },
+                        enabled = if (isFav) prevFav != null else selected > 0
+                    ) { Text("◀ Previous") }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { if (textSize > 12) textSize -= 2 }) { Text("A-") }
                     TextButton(onClick = { if (textSize < 32) textSize += 2 }) { Text("A+") }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { selected++ }, enabled = selected < pages.lastIndex) {
-                        Text("Next ▶")
-                    }
+                    TextButton(
+                        onClick = { if (isFav) favSong = nextFav ?: favSong else selected++ },
+                        enabled = if (isFav) nextFav != null else selected < pages.lastIndex
+                    ) { Text("Next ▶") }
                 }
             }
         }
     ) { padding ->
-        if (selected == -1) {
+        if (!isOpen) {
             val q = query.trim()
-            val results = mutableListOf<Pair<String, Int>>()
-            pages.forEachIndexed { i, page ->
-                if (onlyFavs || songNo.matches(q)) {
-                    page.songs
-                        .filter { (!onlyFavs || it in favs) && (q.isEmpty() || it == q) }
-                        .forEach { results.add("ken ken $it   (Page ${page.no})" to i) }
-                } else if (q.isEmpty()) {
-                    val list = page.songs.joinToString()
-                    results.add("Page ${page.no}     ken ken: $list" to i)
-                } else {
-                    page.lines.firstOrNull { it.contains(q, ignoreCase = true) }
-                        ?.let { results.add("Page ${page.no}: $it" to i) }
+            val results = mutableListOf<Item>()
+            if (onlyFavs) {
+                favList.forEach { no ->
+                    val lines = songs[no].orEmpty()
+                    if (q.isEmpty() || no == q || lines.any { it.contains(q, ignoreCase = true) }) {
+                        results.add(Item("ken ken $no", listOf(firstLine(lines)), -1, no))
+                    }
+                }
+            } else {
+                pages.forEachIndexed { i, page ->
+                    if (songNo.matches(q)) {
+                        if (q in page.songs) {
+                            val title = firstLine(songs[q])
+                            results.add(Item("ken ken $q   (Page ${page.no})", listOf(title), i, ""))
+                        }
+                    } else if (q.isEmpty()) {
+                        val titles = page.songs.map { "$it.  ${firstLine(songs[it])}" }
+                        val list = page.songs.joinToString()
+                        results.add(Item("Page ${page.no}     ken ken: $list", titles, i, ""))
+                    } else {
+                        page.lines.firstOrNull { it.contains(q, ignoreCase = true) }
+                            ?.let { results.add(Item("Page ${page.no}", listOf(it), i, "")) }
+                    }
                 }
             }
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -140,25 +183,24 @@ fun LyricsBook() {
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(results) { (label, index) ->
+                    items(results) { item ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { selected = index }
+                                .clickable {
+                                    selected = item.page
+                                    favSong = item.song
+                                }
                                 .padding(16.dp)
                         ) {
-                            Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            if (q.isEmpty() && !onlyFavs) {
-                                pages[index].titles.forEach { (no, title) ->
-                                    Text(
-                                        "$no.  $title",
-                                        fontSize = 16.sp,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .padding(top = 6.dp)
-                                            .background(highlight)
-                                    )
-                                }
+                            Text(item.label, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            item.titles.forEach {
+                                Text(
+                                    it,
+                                    fontSize = 16.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
                             }
                         }
                         HorizontalDivider()
@@ -166,7 +208,7 @@ fun LyricsBook() {
                 }
             }
         } else {
-            key(selected) {
+            key(selected, favSong) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -175,13 +217,14 @@ fun LyricsBook() {
                         .padding(16.dp)
                 ) {
                     val indent = (textSize * 1.8f).dp
-                    var titleNext = false
-                    pages[selected].lines.forEach { line ->
+                    val shown =
+                        if (isFav) listOf(favSong) + songs[favSong].orEmpty()
+                        else pages[selected].lines
+                    shown.forEach { line ->
                         val v = verse.matchEntire(line)
                         if (line.isEmpty()) {
                             Spacer(Modifier.height(10.dp))
                         } else if (songNo.matches(line)) {
-                            titleNext = true
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -195,8 +238,6 @@ fun LyricsBook() {
                                 Spacer(Modifier.weight(1f))
                             }
                         } else {
-                            val isTitle = titleNext
-                            titleNext = false
                             Row {
                                 Text(
                                     v?.groupValues?.get(1) ?: "",
@@ -206,9 +247,7 @@ fun LyricsBook() {
                                 Text(
                                     v?.groupValues?.get(2) ?: line,
                                     fontSize = textSize.sp,
-                                    lineHeight = (textSize * 1.4).sp,
-                                    fontWeight = if (isTitle) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = if (isTitle) Modifier.background(highlight) else Modifier
+                                    lineHeight = (textSize * 1.4).sp
                                 )
                             }
                         }
