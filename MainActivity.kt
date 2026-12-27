@@ -14,21 +14,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 
-data class Song(val title: String, val lyrics: String)
+val songNo = Regex("\\d+")
+val pageMark = Regex("\\(\\s*(\\d+)\\s*\\)")
+val verse = Regex("(\\d+\\.)\\s*(.*)")
 
-// Gaane songs.txt file se aate hain. "#" wali line = naye gaane ka naam.
-fun parseSongs(text: String): List<Song> =
-    text.removePrefix("\uFEFF").replace("\r\n", "\n")
-        .split(Regex("(?m)^#"))
-        .drop(1)
-        .map { Song(it.substringBefore("\n").trim(), it.substringAfter("\n", "").trim()) }
-        .filter { it.title.isNotEmpty() }
+data class Page(val no: String, val lines: List<String>) {
+    val songs = lines.filter { songNo.matches(it) }
+}
+
+// "(1)" = naya page, akela number = gaane ka number
+fun parsePages(text: String): List<Page> {
+    val pages = mutableListOf<Pair<String, MutableList<String>>>()
+    text.removePrefix("\uFEFF").lines().forEach { raw ->
+        val line = raw.trim()
+        val mark = pageMark.matchEntire(line)
+        if (mark != null) pages.add(mark.groupValues[1] to mutableListOf<String>())
+        else pages.lastOrNull()?.second?.add(line)
+    }
+    return pages.map { Page(it.first, it.second) }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,20 +56,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun LyricsBook() {
     val context = LocalContext.current
-    val songs = remember {
-        parseSongs(context.assets.open("songs.txt").bufferedReader().use { it.readText() })
+    val pages = remember {
+        parsePages(context.assets.open("songs.txt").bufferedReader().use { it.readText() })
     }
-    var query by rememberSaveable { mutableStateOf("") }
-    // -1 matlab list dikhao, warna us number ka gaana dikhao
-    var selected by rememberSaveable { mutableStateOf(-1) }
-    var textSize by rememberSaveable { mutableStateOf(20) }
-
-    // Favourite gaane phone mein save rehte hain
     val prefs = remember { context.getSharedPreferences("app", Context.MODE_PRIVATE) }
     var favs by remember {
-        mutableStateOf(prefs.getStringSet("fav", emptySet()).orEmpty().toSet())
+        mutableStateOf(prefs.getStringSet("favSongs", emptySet()).orEmpty().toSet())
     }
+    var query by rememberSaveable { mutableStateOf("") }
     var onlyFavs by rememberSaveable { mutableStateOf(false) }
+    var selected by rememberSaveable { mutableStateOf(-1) }
+    var textSize by rememberSaveable { mutableStateOf(18) }
 
     BackHandler(enabled = selected != -1) { selected = -1 }
 
@@ -66,24 +74,11 @@ fun LyricsBook() {
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        if (selected == -1) "Sora Kinkin Kambol" else songs[selected].title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text(if (selected == -1) "Sora Kinkin Kambol" else "(${pages[selected].no})")
                 },
                 navigationIcon = {
                     if (selected != -1) {
                         TextButton(onClick = { selected = -1 }) { Text("←", fontSize = 24.sp) }
-                    }
-                },
-                actions = {
-                    if (selected != -1) {
-                        val title = songs[selected].title
-                        TextButton(onClick = {
-                            favs = if (title in favs) favs - title else favs + title
-                            prefs.edit().putStringSet("fav", favs).apply()
-                        }) { Text(if (title in favs) "★" else "☆", fontSize = 28.sp) }
                     }
                 }
             )
@@ -95,10 +90,10 @@ fun LyricsBook() {
                         Text("◀ Previous")
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { if (textSize > 14) textSize -= 2 }) { Text("A-") }
-                    TextButton(onClick = { if (textSize < 36) textSize += 2 }) { Text("A+") }
+                    TextButton(onClick = { if (textSize > 12) textSize -= 2 }) { Text("A-") }
+                    TextButton(onClick = { if (textSize < 32) textSize += 2 }) { Text("A+") }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { selected++ }, enabled = selected < songs.lastIndex) {
+                    TextButton(onClick = { selected++ }, enabled = selected < pages.lastIndex) {
                         Text("Next ▶")
                     }
                 }
@@ -106,10 +101,20 @@ fun LyricsBook() {
         }
     ) { padding ->
         if (selected == -1) {
-            val found = songs.withIndex().filter { (_, song) ->
-                (!onlyFavs || song.title in favs) &&
-                    (song.title.contains(query, ignoreCase = true) ||
-                        song.lyrics.contains(query, ignoreCase = true))
+            val q = query.trim()
+            val results = mutableListOf<Pair<String, Int>>()
+            pages.forEachIndexed { i, page ->
+                if (onlyFavs || songNo.matches(q)) {
+                    page.songs
+                        .filter { (!onlyFavs || it in favs) && (q.isEmpty() || it == q) }
+                        .forEach { results.add("Gaana $it   (Page ${page.no})" to i) }
+                } else if (q.isEmpty()) {
+                    val list = page.songs.joinToString()
+                    results.add("Page ${page.no}     Gaana: $list" to i)
+                } else {
+                    page.lines.firstOrNull { it.contains(q, ignoreCase = true) }
+                        ?.let { results.add("Page ${page.no}: $it" to i) }
+                }
             }
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 OutlinedTextField(
@@ -126,10 +131,10 @@ fun LyricsBook() {
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(found) { (index, song) ->
+                    items(results) { (label, index) ->
                         Text(
-                            text = "${index + 1}. ${song.title}" + if (song.title in favs) "  ★" else "",
-                            fontSize = 20.sp,
+                            text = label,
+                            fontSize = 18.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { selected = index }
@@ -141,16 +146,47 @@ fun LyricsBook() {
             }
         } else {
             key(selected) {
-                Text(
-                    text = songs[selected].lyrics,
-                    fontSize = textSize.sp,
-                    lineHeight = (textSize * 1.6).sp,
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
                         .verticalScroll(rememberScrollState())
                         .padding(16.dp)
-                )
+                ) {
+                    val indent = (textSize * 1.8f).dp
+                    pages[selected].lines.forEach { line ->
+                        val v = verse.matchEntire(line)
+                        if (line.isEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                        } else if (songNo.matches(line)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Spacer(Modifier.weight(1f))
+                                Text(line, fontSize = textSize.sp, fontWeight = FontWeight.Bold)
+                                TextButton(onClick = {
+                                    favs = if (line in favs) favs - line else favs + line
+                                    prefs.edit().putStringSet("favSongs", favs).apply()
+                                }) { Text(if (line in favs) "★" else "☆", fontSize = 22.sp) }
+                                Spacer(Modifier.weight(1f))
+                            }
+                        } else {
+                            Row {
+                                Text(
+                                    v?.groupValues?.get(1) ?: "",
+                                    fontSize = textSize.sp,
+                                    modifier = Modifier.width(indent)
+                                )
+                                Text(
+                                    v?.groupValues?.get(2) ?: line,
+                                    fontSize = textSize.sp,
+                                    lineHeight = (textSize * 1.4).sp
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
