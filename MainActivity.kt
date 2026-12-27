@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,9 +26,16 @@ import androidx.compose.ui.unit.sp
 val songNo = Regex("\\d+")
 val pageMark = Regex("\\(\\s*(\\d+)\\s*\\)")
 val verse = Regex("(\\d+\\.)\\s*(.*)")
+val highlight = Color(0xFFFFF176)
 
 data class Page(val no: String, val lines: List<String>) {
     val songs = lines.filter { songNo.matches(it) }
+
+    // Har gaane ka number aur uski pehli line
+    val titles = lines.indices.filter { songNo.matches(lines[it]) }.map { i ->
+        val first = lines.drop(i + 1).firstOrNull { it.isNotEmpty() }.orEmpty()
+        lines[i] to (verse.matchEntire(first)?.groupValues?.get(2) ?: first)
+    }
 }
 
 // "(1)" = naya page, akela number = gaane ka number
@@ -107,10 +116,10 @@ fun LyricsBook() {
                 if (onlyFavs || songNo.matches(q)) {
                     page.songs
                         .filter { (!onlyFavs || it in favs) && (q.isEmpty() || it == q) }
-                        .forEach { results.add("Gaana $it   (Page ${page.no})" to i) }
+                        .forEach { results.add("ken ken $it   (Page ${page.no})" to i) }
                 } else if (q.isEmpty()) {
                     val list = page.songs.joinToString()
-                    results.add("Page ${page.no}     Gaana: $list" to i)
+                    results.add("Page ${page.no}     ken ken: $list" to i)
                 } else {
                     page.lines.firstOrNull { it.contains(q, ignoreCase = true) }
                         ?.let { results.add("Page ${page.no}: $it" to i) }
@@ -132,14 +141,26 @@ fun LyricsBook() {
                 )
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     items(results) { (label, index) ->
-                        Text(
-                            text = label,
-                            fontSize = 18.sp,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { selected = index }
                                 .padding(16.dp)
-                        )
+                        ) {
+                            Text(label, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            if (q.isEmpty() && !onlyFavs) {
+                                pages[index].titles.forEach { (no, title) ->
+                                    Text(
+                                        "$no.  $title",
+                                        fontSize = 16.sp,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .padding(top = 6.dp)
+                                            .background(highlight)
+                                    )
+                                }
+                            }
+                        }
                         HorizontalDivider()
                     }
                 }
@@ -154,11 +175,13 @@ fun LyricsBook() {
                         .padding(16.dp)
                 ) {
                     val indent = (textSize * 1.8f).dp
+                    var titleNext = false
                     pages[selected].lines.forEach { line ->
                         val v = verse.matchEntire(line)
                         if (line.isEmpty()) {
                             Spacer(Modifier.height(10.dp))
                         } else if (songNo.matches(line)) {
+                            titleNext = true
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
@@ -172,6 +195,8 @@ fun LyricsBook() {
                                 Spacer(Modifier.weight(1f))
                             }
                         } else {
+                            val isTitle = titleNext
+                            titleNext = false
                             Row {
                                 Text(
                                     v?.groupValues?.get(1) ?: "",
@@ -181,7 +206,9 @@ fun LyricsBook() {
                                 Text(
                                     v?.groupValues?.get(2) ?: line,
                                     fontSize = textSize.sp,
-                                    lineHeight = (textSize * 1.4).sp
+                                    lineHeight = (textSize * 1.4).sp,
+                                    fontWeight = if (isTitle) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = if (isTitle) Modifier.background(highlight) else Modifier
                                 )
                             }
                         }
